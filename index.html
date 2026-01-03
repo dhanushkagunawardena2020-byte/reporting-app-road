@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reporting App Prototype</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+
+<style>
+*{box-sizing:border-box;font-family:'Roboto',sans-serif}
+body{margin:0;background:#f9f9f9}
+header{background:#008080;color:white;padding:1rem;text-align:center;font-size:1.5rem;font-weight:700}
+.container{max-width:1000px;margin:2rem auto;padding:1rem;background:white;border-radius:10px;box-shadow:0 4px 10px rgba(0,0,0,0.1)}
+h2{color:#008080}
+input,textarea,button{width:100%;padding:.7rem;margin:.5rem 0;border-radius:5px;border:1px solid #ccc;font-size:1rem}
+button{background:#008080;color:white;border:none;cursor:pointer}
+button:hover{background:#006666}
+.hidden{display:none}
+#map{height:350px;border-radius:10px;margin:1rem 0}
+.tabs{display:flex;margin-bottom:1rem}
+.tab{flex:1;padding:.7rem;text-align:center;cursor:pointer;border-bottom:2px solid transparent}
+.tab.active{border-bottom:2px solid #008080;color:#008080}
+.points,.notifications{background:#e0f7f7;padding:1rem;border-radius:5px;margin:1rem 0;text-align:center}
+.report-card{border:1px solid #ddd;padding:1rem;border-radius:8px;margin-bottom:1rem;background:#f4fefe}
+.report-card img{max-width:100%;border-radius:6px;margin-top:.5rem}
+</style>
+</head>
+
+<body>
+
+<header>Reporting App Prototype</header>
+
+<div class="container">
+
+<!-- AUTH -->
+<div id="auth">
+<h2>Login / Signup</h2>
+<input type="email" id="email" placeholder="Email">
+<input type="password" id="password" placeholder="Password">
+<input type="text" id="userId" placeholder="Identification Number">
+<button onclick="login()">Login / Signup</button>
+</div>
+
+<!-- APP -->
+<div id="app" class="hidden">
+
+<div class="tabs">
+<div class="tab active" onclick="showSection('dashboard',this)">Dashboard</div>
+<div class="tab" onclick="showSection('submit',this)">Submit Report</div>
+<div class="tab" onclick="showSection('myReports',this)">My Reports</div>
+<div class="tab" onclick="showSection('rewards',this)">Rewards</div>
+<div class="tab" onclick="logout()">Logout</div>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashboard">
+<h2>Dashboard</h2>
+<div id="map"></div>
+<div class="points">Your Points: <span id="points">0</span></div>
+<div class="notifications">No new notifications.</div>
+</div>
+
+<!-- SUBMIT -->
+<div id="submit" class="hidden">
+<h2>Submit Report</h2>
+<input type="text" id="title" placeholder="Report Title">
+<textarea id="description" rows="4" placeholder="Describe the incident..."></textarea>
+<input type="text" id="location" placeholder="Enter location">
+<input type="file" id="image" accept="image/*">
+<button onclick="submitReport()">Submit Report</button>
+<p id="submitMsg" style="color:green"></p>
+</div>
+
+<!-- MY REPORTS -->
+<div id="myReports" class="hidden">
+<h2>My Submitted Reports</h2>
+<div id="reportsList"></div>
+</div>
+
+<!-- REWARDS -->
+<div id="rewards" class="hidden">
+<h2>Rewards</h2>
+<p>Your points: <span id="rewardPoints">0</span></p>
+<ul>
+<li>50 points – Petrol discount</li>
+<li>100 points – Coffee voucher</li>
+<li>200 points – Store discount</li>
+</ul>
+</div>
+
+</div>
+</div>
+
+<script>
+let map;
+let currentUser = null;
+
+/* LOGIN / SIGNUP */
+function login(){
+  const email = document.getElementById("email").value.trim();
+  const pwd = document.getElementById("password").value.trim();
+  const id = document.getElementById("userId").value.trim();
+
+  if(!email || !pwd || !id){
+    alert("Fill all fields");
+    return;
+  }
+
+  let users = JSON.parse(localStorage.getItem("users") || "{}");
+
+  /* SIGN UP */
+  if(!users[email]){
+    users[email] = {
+      id: id,
+      password: pwd,
+      points: 0,
+      reports: []
+    };
+    alert("Account created successfully!");
+  }
+  /* LOGIN */
+  else{
+    if(users[email].password !== pwd){
+      alert("Incorrect password");
+      return;
+    }
+  }
+
+  currentUser = email;
+  localStorage.setItem("users", JSON.stringify(users));
+
+  document.getElementById("auth").classList.add("hidden");
+  document.getElementById("app").classList.remove("hidden");
+
+  initMap();
+  updateDashboard();
+}
+
+/* LOGOUT */
+function logout(){
+  location.reload();
+}
+
+/* NAVIGATION */
+function showSection(section, el){
+  ["dashboard","submit","myReports","rewards"].forEach(s=>{
+    document.getElementById(s).classList.add("hidden");
+  });
+  document.getElementById(section).classList.remove("hidden");
+
+  document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
+  if(el) el.classList.add("active");
+
+  if(section==="myReports") loadMyReports();
+}
+
+/* MAP */
+function initMap(){
+  map = L.map("map").setView([6.9271,79.8612],10);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19}).addTo(map);
+  loadReports();
+}
+
+/* SUBMIT REPORT */
+function submitReport(){
+  const titleInput = document.getElementById("title");
+  const descInput = document.getElementById("description");
+  const locInput = document.getElementById("location");
+  const imgInput = document.getElementById("image");
+  const submitMsg = document.getElementById("submitMsg");
+
+  const t = titleInput.value.trim();
+  const d = descInput.value.trim();
+  const l = locInput.value.trim();
+  const imgFile = imgInput.files[0];
+
+  if(!t || !d || !l){
+    alert("Fill all fields");
+    return;
+  }
+
+  const saveReport = (imgData=null) => {
+    fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(l)}`)
+    .then(r => r.json())
+    .then(data => {
+      if(!data.length){ alert("Location not found"); return; }
+
+      const report = {
+        title: t,
+        description: d,
+        lat: +data[0].lat,
+        lng: +data[0].lon,
+        date: new Date().toLocaleString(),
+        image: imgData
+      };
+
+      let users = JSON.parse(localStorage.getItem("users"));
+      users[currentUser].reports.push(report);
+      users[currentUser].points += 10;
+      localStorage.setItem("users", JSON.stringify(users));
+
+      addMarker(report);
+      updateDashboard();
+
+      submitMsg.innerText = "Report submitted successfully!";
+      titleInput.value = descInput.value = locInput.value = "";
+      imgInput.value = "";
+    });
+  };
+
+  if(imgFile){
+    const reader = new FileReader();
+    reader.onload = () => saveReport(reader.result);
+    reader.readAsDataURL(imgFile);
+  } else {
+    saveReport();
+  }
+}
+
+/* MAP MARKERS */
+function addMarker(r){
+  L.marker([r.lat, r.lng]).addTo(map)
+   .bindPopup(`<b>${r.title}</b><br>${r.description}<br>${r.date}`);
+}
+
+function loadReports(){
+  let users = JSON.parse(localStorage.getItem("users"));
+  if(!currentUser) return;
+  users[currentUser].reports.forEach(r=>addMarker(r));
+}
+
+/* DASHBOARD */
+function updateDashboard(){
+  let users = JSON.parse(localStorage.getItem("users"));
+  if(!currentUser) return;
+  document.getElementById("points").innerText = users[currentUser].points;
+  document.getElementById("rewardPoints").innerText = users[currentUser].points;
+}
+
+/* MY REPORTS */
+function loadMyReports(){
+  const reportsList = document.getElementById("reportsList");
+  reportsList.innerHTML = "";
+  let users = JSON.parse(localStorage.getItem("users"));
+  let user = users[currentUser];
+
+  if(user.reports.length === 0){
+    reportsList.innerHTML = "<p>No reports yet.</p>";
+    return;
+  }
+
+  user.reports.forEach(r=>{
+    const div = document.createElement("div");
+    div.className = "report-card";
+    div.innerHTML = `
+      <h3>${r.title}</h3>
+      <p>${r.description}</p>
+      ${r.image ? `<img src="${r.image}">` : ""}
+      <p><small>${r.date}</small></p>
+      <button onclick="zoomTo(${r.lat},${r.lng})">View on Map</button>
+    `;
+    reportsList.appendChild(div);
+  });
+}
+
+function zoomTo(lat, lng){
+  showSection("dashboard");
+  map.setView([lat, lng], 15);
+}
+</script>
+
+</body>
+</html>
+
+
+
